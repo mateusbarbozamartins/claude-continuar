@@ -30,7 +30,7 @@ Não preciso preparar nada antes de a cota acabar. Funciona nos dois sentidos.
 ## O que você precisa ter
 
 - macOS. Os testes automáticos rodam também no Linux, mas eu só uso no Mac.
-- Python 3.9 ou mais novo. Confira com `python3 --version`.
+- Node 22.18 ou mais novo para instalar. Confira com `node --version`. Depois de instalado, o `/continuar` roda a partir do Node 18.
 - Duas contas do Claude com acesso ao Claude Code.
 - Um perfil separado para cada conta, como explico abaixo.
 - O projeto em uma pasta do computador que as duas contas consigam abrir. Sessões na nuvem não aparecem.
@@ -75,15 +75,15 @@ cd claude-continuar
 Informe um nome e a pasta de cada perfil. O Claude normal usa `~/.claude`:
 
 ```bash
-python3 install.py "Empresa=~/.claude" "Pessoal=~/.claude-profiles/Pessoal"
+node install.ts "Empresa=~/.claude" "Pessoal=~/.claude-profiles/Pessoal"
 ```
 
-O instalador copia a skill para `skills/continuar` de cada perfil e grava a lista de perfis em `~/.config/claude-continuar/config.json`. Se já existir outra skill com esse nome, ele para sem alterar nada. Depois, abra uma sessão nova em cada Claude.
+O projeto é em TypeScript e não precisa de `npm install` nem de build para usar. O instalador tira os tipos do script, copia a skill para `skills/continuar` de cada perfil e grava a lista de perfis em `~/.config/claude-continuar/config.json`. Se já existir outra skill com esse nome, ele para sem alterar nada. Depois, abra uma sessão nova em cada Claude.
 
-Para atualizar, rode `git pull` e o mesmo comando de novo. Para remover:
+Para atualizar, rode `git pull` e o mesmo comando de novo. Se você tinha a primeira versão, em Python, ela é trocada automaticamente. Para remover:
 
 ```bash
-python3 install.py --desinstalar
+node install.ts --desinstalar
 ```
 
 ## Uso
@@ -93,11 +93,11 @@ Na pasta do projeto, digite `/continuar`. Também dá para pedir com suas palavr
 Na primeira vez em cada projeto, ele pergunta se pode liberar a pasta. Nenhuma pasta vem liberada. Para ver ou tirar pastas da lista, use o script na pasta deste repositório:
 
 ```bash
-python3 skills/continuar/scripts/continuar.py status
+node skills/continuar/scripts/continuar.ts status
 ```
 
 ```bash
-python3 skills/continuar/scripts/continuar.py bloquear ~/projetos/loja
+node skills/continuar/scripts/continuar.ts bloquear ~/projetos/loja
 ```
 
 ## Privacidade e regras
@@ -123,10 +123,18 @@ Cada conta continua com a própria cota e a própria cobrança. Antes de usar du
 ## Testes
 
 ```bash
-python3 -m unittest discover -s tests
+npm ci
 ```
 
-Eles usam perfis e conversas fictícios, em pastas temporárias.
+```bash
+npm run typecheck
+```
+
+```bash
+npm test
+```
+
+O `npm ci` só instala o verificador de tipos. Os testes usam perfis e conversas fictícios, em pastas temporárias.
 
 ## Licença
 
