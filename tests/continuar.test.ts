@@ -147,6 +147,23 @@ test("encontra a raiz do projeto a partir de um worktree e avisa se está em uso
   semNada(s, "parou no limite");
 });
 
+test("busca pelo título em qualquer pasta, sem mostrar conteúdo antes de liberar", (ctx) => {
+  const e = new Ambiente(ctx);
+  assert.equal(e.instalar().status, 0);
+  const solta = join(e.t, "sem-pasta");
+  mkdirSync(solta);
+  e.conversa([u("CONTEUDO"), { type: "custom-title", customTitle: "Gestão - Time" }], solta);
+  let r = e.skill(["buscar", "gestao - time"]);
+  contem(r.stdout, ID, "Gestão - Time", "PASTA_NAO_LIBERADA", solta);
+  semNada(r.stdout, "CONTEUDO");
+  assert.equal(e.skill(["ler", ID]).status, 3);
+  assert.equal(e.skill(["liberar", solta]).status, 0);
+  r = e.skill(["buscar", "GESTÃO"]);
+  contem(r.stdout, "CONTEUDO");
+  assert.equal(e.skill(["ler", ID]).status, 0);
+  contem(e.skill(["buscar", "outra coisa"]).stdout, "NENHUMA_CONVERSA");
+});
+
 test("recusa entradas inválidas", (ctx) => {
   const e = new Ambiente(ctx);
   e.preparar();

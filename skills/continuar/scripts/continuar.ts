@@ -23,6 +23,7 @@ const CAMPOS_ALVO = ["file_path", "description", "command", "pattern", "query", 
 
 const USO = `Uso:
   continuar listar [--pasta PASTA] [--limite 5]   conversas dos outros perfis neste projeto
+  continuar buscar TITULO [--limite 5]            procura pelo nome da sessão, em qualquer pasta
   continuar ler ID [--max 60000]                  mostra uma conversa condensada
   continuar liberar PASTA
   continuar bloquear PASTA
@@ -279,6 +280,10 @@ function data(ms: number): string {
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+function semAcento(t: string): string {
+  return umaLinha(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
 function naoLiberada(pasta: string): number {
   console.log(`PASTA_NAO_LIBERADA: ${pasta}`);
   return 3;
@@ -287,32 +292,57 @@ function naoLiberada(pasta: string): number {
 function cmdListar(cfg: Config, pasta: string, maximo: number): number {
   const raiz = raizProjeto(pasta);
   if (!liberada(raiz, cfg)) return naoLiberada(raiz);
+  const achadas = procurar(cfg, (p) => p.normalize("NFC").startsWith(slug(raiz)), (r) => dentro(r.cwd, raiz));
+  if (!achadas.length) console.log(`NENHUMA_CONVERSA: ${raiz}`);
+  mostrar(achadas.slice(0, maximo), cfg);
+  return 0;
+}
+
+/** Procura pelo título em todas as pastas. Serve para sessões criadas sem pasta. */
+function cmdBuscar(cfg: Config, titulo: string, maximo: number): number {
+  const alvo = semAcento(titulo);
+  if (!alvo) throw new Falha("diga uma parte do título.");
+  const achadas = procurar(cfg, () => true, (r) => semAcento(r.titulo).includes(alvo));
+  if (!achadas.length) console.log(`NENHUMA_CONVERSA: ${titulo}`);
+  mostrar(achadas.slice(0, maximo), cfg);
+  return 0;
+}
+
+interface Achada {
+  nome: string;
+  r: Resumo;
+}
+
+function procurar(cfg: Config, pasta: (p: string) => boolean, aceita: (r: Resumo) => boolean): Achada[] {
   const perfis = outrosPerfis(cfg);
   if (!perfis.length) throw new Falha("nenhum outro perfil configurado. Rode o install.ts.");
-  const achadas: { nome: string; r: Resumo }[] = [];
+  const achadas: Achada[] = [];
   for (const [nome, base] of perfis) {
-    for (const arq of conversas(base, (p) => p.normalize("NFC").startsWith(slug(raiz)))) {
+    for (const arq of conversas(base, pasta)) {
       let r: Resumo | null;
       try {
         r = resumir(arq);
       } catch {
         continue; // Arquivo sumiu ou não pode ser lido.
       }
-      if (r && dentro(r.cwd, raiz)) achadas.push({ nome, r });
+      if (r && aceita(r)) achadas.push({ nome, r });
     }
   }
-  achadas.sort((a, b) => b.r.mtime - a.r.mtime);
-  if (!achadas.length) console.log(`NENHUMA_CONVERSA: ${raiz}`);
-  for (const { nome, r } of achadas.slice(0, maximo)) {
+  return achadas.sort((a, b) => b.r.mtime - a.r.mtime);
+}
+
+function mostrar(achadas: Achada[], cfg: Config): void {
+  for (const { nome, r } of achadas) {
     const campos = [r.id, `perfil ${nome}`, data(r.mtime)];
     // Uma sessão que parou no limite não está em uso, mesmo que tenha acabado de parar.
     if (r.limite) campos.push("parou no limite");
     else if (Date.now() - r.mtime < 120_000) {
       campos.push("ATENÇÃO: mexida há menos de 2 minutos, pode estar em uso");
     }
-    console.log(`- ${campos.join(" | ")}\n  título: ${r.titulo}\n  pasta: ${r.cwd}\n  último pedido: ${r.ultimo}`);
+    // Fora das pastas liberadas aparecem só os dados que identificam a sessão.
+    const ultimo = liberada(r.cwd, cfg) ? `último pedido: ${r.ultimo}` : "PASTA_NAO_LIBERADA";
+    console.log(`- ${campos.join(" | ")}\n  título: ${r.titulo}\n  pasta: ${r.cwd}\n  ${ultimo}`);
   }
-  return 0;
 }
 
 function achar(ident: string, cfg: Config): { nome: string; arq: string } {
@@ -419,6 +449,7 @@ function principal(args: string[]): number {
   const [cmd, alvo, ...extra] = positionals;
   const aceitas: Record<string, { alvo: boolean; opcoes: string[] }> = {
     listar: { alvo: false, opcoes: ["pasta", "limite"] },
+    buscar: { alvo: true, opcoes: ["limite"] },
     ler: { alvo: true, opcoes: ["max"] },
     liberar: { alvo: true, opcoes: [] },
     bloquear: { alvo: true, opcoes: [] },
@@ -432,6 +463,7 @@ function principal(args: string[]): number {
   const cfg = carregar();
   switch (cmd) {
     case "listar": return cmdListar(cfg, values.pasta ?? process.cwd(), inteiro(values.limite ?? "5", "limite"));
+    case "buscar": return cmdBuscar(cfg, alvo!, inteiro(values.limite ?? "5", "limite"));
     case "ler": return cmdLer(cfg, alvo!, inteiro(values.max ?? "60000", "max"));
     case "liberar": return cmdLiberar(cfg, alvo!);
     case "bloquear": return cmdBloquear(cfg, alvo!);

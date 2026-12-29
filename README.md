@@ -90,6 +90,12 @@ node install.ts --desinstalar
 
 Na pasta do projeto, digite `/continuar`. Também dá para pedir com suas palavras, como "continua o que eu estava fazendo na outra conta".
 
+Se a sessão foi criada sem pasta, ou se você quer uma específica, diga o nome que aparece na barra lateral:
+
+```text
+/continuar Nome da sessão
+```
+
 Na primeira vez em cada projeto, ele pergunta se pode liberar a pasta. Nenhuma pasta vem liberada. Para ver ou tirar pastas da lista, use o script na pasta deste repositório:
 
 ```bash
