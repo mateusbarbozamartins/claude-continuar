@@ -78,7 +78,13 @@ Informe um nome e a pasta de cada perfil. O Claude normal usa `~/.claude`:
 node install.ts "Empresa=~/.claude" "Pessoal=~/.claude-profiles/Pessoal"
 ```
 
-O projeto é em TypeScript e não precisa de `npm install` nem de build para usar. O instalador tira os tipos do script, copia a skill para `skills/continuar` de cada perfil e grava a lista de perfis em `~/.config/claude-continuar/config.json`. Se já existir outra skill com esse nome, ele para sem alterar nada. Depois, abra uma sessão nova em cada Claude.
+O projeto é em TypeScript e não precisa de `npm install` nem de build para usar. O instalador tira os tipos do script, copia a skill para `skills/continuar` de cada perfil e grava a lista de perfis em `~/.config/claude-continuar/config.json`. Para o nome das sessões e as subsessões da segunda conta, informe também a pasta que você usou em `--user-data-dir`:
+
+```bash
+node install.ts --app="~/ClaudePessoal"
+```
+
+Se já existir outra skill com esse nome, ele para sem alterar nada. Depois, abra uma sessão nova em cada Claude.
 
 Para atualizar, rode `git pull` e o mesmo comando de novo. Se você tinha a primeira versão, em Python, ela é trocada automaticamente. Para remover:
 
@@ -95,6 +101,8 @@ Se a sessão foi criada sem pasta, ou se você quer uma específica, diga o nome
 ```text
 /continuar Nome da sessão
 ```
+
+Se a sessão tinha subsessões, ele mostra a lista e pergunta quais você quer continuar. Elas não aparecem sozinhas na barra lateral: cada uma continua em uma sessão nova.
 
 Na primeira vez em cada projeto, ele pergunta se pode liberar a pasta. Nenhuma pasta vem liberada. Para ver ou tirar pastas da lista, use o script na pasta deste repositório:
 
@@ -122,6 +130,7 @@ Cada conta continua com a própria cota e a própria cobrança. Antes de usar du
 - Ler a conversa gasta cota da conta nova. O padrão é ler até cerca de 60 mil caracteres: o primeiro pedido, o último resumo automático e as mensagens mais recentes.
 - Imagens e resultados de ferramentas não vêm junto. O Claude roda de novo o que precisar.
 - Se você voltou atrás em uma conversa, as mensagens abandonadas também podem aparecer.
+- Nomes e subsessões vêm do índice interno do app desktop. Se o app mudar esse índice, a lista de subsessões pode ficar vazia.
 - Conversas que rodaram em um worktree fora da pasta do projeto não aparecem na lista. As de worktrees dentro do projeto aparecem.
 - Não use as duas contas ao mesmo tempo nos mesmos arquivos.
 - O formato das conversas é interno do Claude Code e pode mudar.

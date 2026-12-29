@@ -25,6 +25,7 @@ const USO = `Uso:
   continuar listar [--pasta PASTA] [--limite 5]   conversas dos outros perfis neste projeto
   continuar buscar TITULO [--limite 5]            procura pelo nome da sessão, em qualquer pasta
   continuar ler ID [--max 60000]                  mostra uma conversa condensada
+  continuar subsessoes ID                         sessões que nasceram dessa sessão no app desktop
   continuar liberar PASTA
   continuar bloquear PASTA
   continuar status`;
@@ -32,6 +33,8 @@ const USO = `Uso:
 export interface Config {
   perfis: Record<string, string>;
   pastas: string[];
+  /** Pastas de dados do app desktop (--user-data-dir), além da padrão. */
+  apps?: string[];
 }
 
 type Autor = "Usuário" | "Claude" | "Resumo anterior";
@@ -83,10 +86,11 @@ export function carregar(): Config {
     const c: unknown = JSON.parse(readFileSync(p, "utf8"));
     const textos = (v: unknown[]): v is string[] => v.every((x) => typeof x === "string");
     if (!ehObjeto(c) || !ehObjeto(c.perfis) || !Array.isArray(c.pastas)
-      || !textos(Object.values(c.perfis)) || !textos(c.pastas)) {
+      || !textos(Object.values(c.perfis)) || !textos(c.pastas)
+      || (c.apps !== undefined && (!Array.isArray(c.apps) || !textos(c.apps)))) {
       throw new Error("formato inesperado");
     }
-    return { perfis: c.perfis as Record<string, string>, pastas: c.pastas };
+    return { perfis: c.perfis as Record<string, string>, pastas: c.pastas, apps: c.apps ?? [] };
   } catch (e) {
     throw new Falha(`configuração inválida em ${p}: ${(e as Error).message}`);
   }
@@ -124,7 +128,10 @@ function dentro(p: string, base: string): boolean {
 }
 
 function liberada(p: string, cfg: Config): boolean {
-  return cfg.pastas.some((b) => dentro(p, real(b)));
+  const bases = cfg.pastas.map(real);
+  const ok = (x: string): boolean => bases.some((b) => dentro(x, b));
+  // Um worktree fora do projeto vale pela pasta do projeto a que pertence.
+  return ok(p) || ok(raizProjeto(p));
 }
 
 function perfilAtual(): string {
@@ -280,6 +287,72 @@ function data(ms: number): string {
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+interface SessaoApp {
+  id: string;
+  conversa: string;
+  anteriores: string[];
+  titulo: string;
+  mae: string;
+  arquivada: boolean;
+}
+
+/** Índice de sessões do app desktop. É interno do app: se mudar, a lista só fica vazia. */
+function sessoesApp(cfg: Config): SessaoApp[] {
+  const padrao = process.platform === "darwin" ? "~/Library/Application Support/Claude" : "~/.config/Claude";
+  const bases = new Set([process.env.CLAUDE_CONTINUAR_APP || padrao, ...(cfg.apps ?? [])].map(real));
+  const sessoes: SessaoApp[] = [];
+  for (const base of bases) {
+    const indice = join(base, "claude-code-sessions");
+    let nomes: string[];
+    try {
+      nomes = readdirSync(indice, { recursive: true, encoding: "utf8" });
+    } catch {
+      continue;
+    }
+    for (const n of nomes) {
+      if (!/^local_.*\.json$/.test(basename(n))) continue;
+      let d: Objeto | null;
+      try {
+        d = lerObjeto(readFileSync(join(indice, n), "utf8"));
+      } catch {
+        continue;
+      }
+      if (!d || !texto(d.sessionId) || !texto(d.cliSessionId)) continue;
+      sessoes.push({
+        id: texto(d.sessionId), conversa: texto(d.cliSessionId), titulo: texto(d.title),
+        anteriores: Array.isArray(d.priorCliSessionIds) ? d.priorCliSessionIds.map(texto) : [],
+        mae: ehObjeto(d.spawnedFrom) ? texto(d.spawnedFrom.sessionId) : "", arquivada: d.isArchived === true,
+      });
+    }
+  }
+  return sessoes;
+}
+
+/** Sessões que nasceram da conversa, em qualquer nível. */
+function descendentes(conversa: string, sessoes: SessaoApp[]): SessaoApp[] {
+  const fila = sessoes.filter((s) => s.conversa === conversa || s.anteriores.includes(conversa)).map((s) => s.id);
+  const vistas = new Set(fila);
+  const filhas: SessaoApp[] = [];
+  for (let id = fila.shift(); id !== undefined; id = fila.shift()) {
+    for (const s of sessoes) {
+      if (s.mae !== id || vistas.has(s.id)) continue;
+      vistas.add(s.id);
+      fila.push(s.id);
+      filhas.push(s);
+    }
+  }
+  return filhas;
+}
+
+function cmdSubsessoes(cfg: Config, ident: string): number {
+  const { arq } = achar(ident, cfg);
+  const filhas = new Map(descendentes(basename(arq, ".jsonl"), sessoesApp(cfg)).map((s) => [s.conversa, s]));
+  const achadas = filhas.size ? procurar(cfg, () => true, () => true, (id) => filhas.has(id)) : [];
+  if (!achadas.length) console.log("NENHUMA_SUBSESSAO");
+  mostrar(achadas, cfg, new Set([...filhas.values()].filter((s) => s.arquivada).map((s) => s.conversa)));
+  return 0;
+}
+
 function semAcento(t: string): string {
   return umaLinha(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
@@ -313,27 +386,40 @@ interface Achada {
   r: Resumo;
 }
 
-function procurar(cfg: Config, pasta: (p: string) => boolean, aceita: (r: Resumo) => boolean): Achada[] {
+function procurar(cfg: Config, pasta: (p: string) => boolean, aceita: (r: Resumo) => boolean,
+  querId: (id: string) => boolean = () => true): Achada[] {
   const perfis = outrosPerfis(cfg);
   if (!perfis.length) throw new Falha("nenhum outro perfil configurado. Rode o install.ts.");
+  const sessoes = sessoesApp(cfg);
+  const titulos = new Map(sessoes.map((s) => [s.conversa, s.titulo]));
+  // O app divide uma sessão longa em várias conversas. Só a atual interessa na lista.
+  const antigas = new Set(sessoes.flatMap((s) => s.anteriores).filter((id) => !titulos.has(id)));
   const achadas: Achada[] = [];
   for (const [nome, base] of perfis) {
     for (const arq of conversas(base, pasta)) {
+      const id = basename(arq, ".jsonl");
+      if (antigas.has(id) || !querId(id)) continue;
       let r: Resumo | null;
       try {
         r = resumir(arq);
       } catch {
         continue; // Arquivo sumiu ou não pode ser lido.
       }
-      if (r && aceita(r)) achadas.push({ nome, r });
+      if (!r) continue;
+      r.titulo = titulos.get(id) || r.titulo;
+      if (aceita(r)) achadas.push({ nome, r });
     }
   }
-  return achadas.sort((a, b) => b.r.mtime - a.r.mtime);
+  // A mesma conversa pode estar em duas pastas, se a sessão mudou de pasta. Vale a mais nova.
+  const vistas = new Set<string>();
+  return achadas.sort((a, b) => b.r.mtime - a.r.mtime)
+    .filter(({ r }) => !vistas.has(r.id) && vistas.add(r.id));
 }
 
-function mostrar(achadas: Achada[], cfg: Config): void {
+function mostrar(achadas: Achada[], cfg: Config, arquivadas: ReadonlySet<string> = new Set()): void {
   for (const { nome, r } of achadas) {
     const campos = [r.id, `perfil ${nome}`, data(r.mtime)];
+    if (arquivadas.has(r.id)) campos.push("arquivada");
     // Uma sessão que parou no limite não está em uso, mesmo que tenha acabado de parar.
     if (r.limite) campos.push("parou no limite");
     else if (Date.now() - r.mtime < 120_000) {
@@ -349,7 +435,8 @@ function achar(ident: string, cfg: Config): { nome: string; arq: string } {
   if (!/^[0-9a-fA-F-]{8,64}$/.test(ident)) throw new Falha("id de conversa inválido.");
   const r = outrosPerfis(cfg).flatMap(([nome, base]) =>
     conversas(base, () => true).filter((f) => basename(f).startsWith(ident)).map((arq) => ({ nome, arq })));
-  if (r.length > 1) throw new Falha("mais de uma conversa com esse começo de id.");
+  r.sort((x, y) => statSync(y.arq).mtimeMs - statSync(x.arq).mtimeMs);
+  if (new Set(r.map((x) => basename(x.arq))).size > 1) throw new Falha("mais de uma conversa com esse começo de id.");
   if (!r[0]) throw new Falha("conversa não encontrada.");
   return r[0];
 }
@@ -397,6 +484,8 @@ function cmdLer(cfg: Config, ident: string, max: number): number {
   console.log(fixo.join("\n"));
   if (inicio) console.log(`[${inicio} mensagens antigas fora do limite de ${max} caracteres]\n`);
   console.log(blocos.slice(inicio).join("\n"));
+  const filhas = descendentes(r.id, sessoesApp(cfg)).length;
+  if (filhas) console.log(`\nSUBSESSOES: ${filhas}. Para ver a lista, rode: subsessoes ${r.id}`);
   return 0;
 }
 
@@ -451,6 +540,7 @@ function principal(args: string[]): number {
     listar: { alvo: false, opcoes: ["pasta", "limite"] },
     buscar: { alvo: true, opcoes: ["limite"] },
     ler: { alvo: true, opcoes: ["max"] },
+    subsessoes: { alvo: true, opcoes: [] },
     liberar: { alvo: true, opcoes: [] },
     bloquear: { alvo: true, opcoes: [] },
     status: { alvo: false, opcoes: [] },
@@ -465,6 +555,7 @@ function principal(args: string[]): number {
     case "listar": return cmdListar(cfg, values.pasta ?? process.cwd(), inteiro(values.limite ?? "5", "limite"));
     case "buscar": return cmdBuscar(cfg, alvo!, inteiro(values.limite ?? "5", "limite"));
     case "ler": return cmdLer(cfg, alvo!, inteiro(values.max ?? "60000", "max"));
+    case "subsessoes": return cmdSubsessoes(cfg, alvo!);
     case "liberar": return cmdLiberar(cfg, alvo!);
     case "bloquear": return cmdBloquear(cfg, alvo!);
     default: return cmdStatus(cfg);

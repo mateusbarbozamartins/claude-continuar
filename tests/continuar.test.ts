@@ -30,7 +30,7 @@ class Ambiente {
 
   private rodar(node: string, args: string[], cwd: string): SpawnSyncReturns<string> {
     const env = { ...process.env, CLAUDE_CONFIG_DIR: this.b,
-      CLAUDE_CONTINUAR_CONFIG: join(this.t, "cfg/config.json") };
+      CLAUDE_CONTINUAR_CONFIG: join(this.t, "cfg/config.json"), CLAUDE_CONTINUAR_APP: join(this.t, "app") };
     return spawnSync(node, args, { cwd, env, encoding: "utf8", maxBuffer: 1 << 26 });
   }
 
@@ -52,10 +52,17 @@ class Ambiente {
     assert.equal(this.skill(["liberar", this.proj]).status, 0);
   }
 
-  conversa(linhas: Linha[], cwd = this.proj): string {
+  /** Registro de uma sessão no índice do app desktop. */
+  registro(n: number, conversa: string, extra = {}, app = "app"): void {
+    const d = join(this.t, app, "claude-code-sessions/conta/org");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, `local_${n}.json`), JSON.stringify({ sessionId: `local_${n}`, cliSessionId: conversa, ...extra }));
+  }
+
+  conversa(linhas: Linha[], cwd = this.proj, id = ID): string {
     const d = join(this.a, "projects", slug(real(cwd)));
     mkdirSync(d, { recursive: true });
-    const f = join(d, `${ID}.jsonl`);
+    const f = join(d, `${id}.jsonl`);
     writeFileSync(f, linhas.map((x) => (typeof x === "string" ? x : JSON.stringify({ cwd, ...x }))).join("\n"));
     return f;
   }
@@ -162,6 +169,50 @@ test("busca pelo título em qualquer pasta, sem mostrar conteúdo antes de liber
   contem(r.stdout, "CONTEUDO");
   assert.equal(e.skill(["ler", ID]).status, 0);
   contem(e.skill(["buscar", "outra coisa"]).stdout, "NENHUMA_CONVERSA");
+});
+
+test("mostra as subsessões e esconde as partes antigas da mesma sessão", (ctx) => {
+  const e = new Ambiente(ctx);
+  const id = (n: number) => `${n}`.repeat(8) + "-aaaa-bbbb-cccc-dddddddddddd";
+  const fora = join(e.t, "fora");
+  mkdirSync(fora);
+  e.conversa([u("principal")]);
+  e.conversa([u("parte velha")], e.proj, id(2));
+  e.conversa([u("PEDIDO-FILHA")], e.proj, id(3));
+  e.conversa([u("PEDIDO-NETA")], fora, id(4));
+  e.conversa([u("PEDIDO-SOLTA")], e.proj, id(5));
+  e.registro(1, ID, { title: "Mãe", priorCliSessionIds: [id(2)] });
+  e.registro(3, id(3), { title: "Filha", spawnedFrom: { sessionId: "local_1" } });
+  e.registro(4, id(4), { title: "Neta", isArchived: true, spawnedFrom: { sessionId: "local_3" } }, "app2");
+  e.registro(5, id(5), { title: "Solta" });
+  writeFileSync(join(e.t, "app/claude-code-sessions/conta/org/local_9.json"), "{quebrado");
+  e.preparar();
+  assert.equal(e.install(`--app=${join(e.t, "nada")}`).status, 1);
+  assert.equal(e.install(`--app=${join(e.t, "app2")}`).status, 0);
+
+  let s = e.skill(["subsessoes", ID]).stdout;
+  contem(s, "Filha", "PEDIDO-FILHA", "Neta", "arquivada", "PASTA_NAO_LIBERADA");
+  semNada(s, "PEDIDO-NETA", "Solta", "Mãe", "parte velha");
+  contem(e.skill(["ler", ID]).stdout, "SUBSESSOES: 2");
+  contem(e.skill(["subsessoes", id(5)]).stdout, "NENHUMA_SUBSESSAO");
+  s = e.skill(["listar"]).stdout;
+  contem(s, "título: Mãe", "Solta");
+  semNada(s, "parte velha");
+});
+
+test("libera worktree fora do projeto pela pasta do projeto", (ctx) => {
+  const e = new Ambiente(ctx);
+  const git = (...args: string[]) => execFileSync("git",
+    ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", ...args],
+    { cwd: e.proj, stdio: "pipe" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "x");
+  git("worktree", "add", "-q", join(e.t, "wt"));
+  assert.equal(e.instalar().status, 0);
+  e.conversa([u("no worktree")], join(e.t, "wt"));
+  assert.equal(e.skill(["ler", ID]).status, 3);
+  assert.equal(e.skill(["liberar", join(e.t, "wt")]).status, 0);
+  contem(e.skill(["ler", ID]).stdout, "no worktree");
 });
 
 test("recusa entradas inválidas", (ctx) => {

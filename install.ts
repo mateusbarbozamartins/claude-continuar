@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { arquivoConfig, carregar, executar, Falha, real, salvar } from "./skills/continuar/scripts/continuar.ts";
 
 const USO = `Uso: node install.ts "Empresa=~/.claude" "Pessoal=~/.claude-profiles/Pessoal"
+     node install.ts --app="~/ClaudePessoal"   (pasta usada em --user-data-dir)
      node install.ts --desinstalar`;
 const ORIGEM = join(dirname(fileURLToPath(import.meta.url)), "skills/continuar");
 const SCRIPT = "scripts/continuar.mjs";
@@ -35,7 +36,16 @@ function desinstalar(): void {
 function instalar(args: string[]): void {
   const cfg = carregar();
   const perfis = { ...cfg.perfis };
+  const apps = new Set(cfg.apps ?? []);
   for (const a of args) {
+    if (a.startsWith("--app=")) {
+      const p = real(a.slice("--app=".length));
+      if (!statSync(join(p, "claude-code-sessions"), { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Falha(`${p} não parece uma pasta de dados do Claude (falta claude-code-sessions).`);
+      }
+      apps.add(p);
+      continue;
+    }
     const i = a.indexOf("=");
     const nome = a.slice(0, Math.max(i, 0)).trim();
     const caminho = a.slice(i + 1).trim();
@@ -60,7 +70,7 @@ function instalar(args: string[]): void {
     rmSync(join(d, SCRIPT_ANTIGO), { force: true });
     console.log(`Instalada: ${d}`);
   }
-  salvar({ ...cfg, perfis });
+  salvar({ ...cfg, perfis, apps: [...apps] });
   console.log("Pronto. Abra uma sessão nova em cada Claude e digite /continuar.");
 }
 
